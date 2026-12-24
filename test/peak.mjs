@@ -15,10 +15,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { pathToFileURL } from 'node:url'
 
 const REAL_HOME = process.env.DSH_DAILY_COST_REAL_HOME ?? path.join(os.homedir(), 'AppData', 'Roaming', 'dsh-desktop-plus', 'harness')
 const SESSIONS = path.join(REAL_HOME, 'sessions')
-const SNAPSHOT = path.join(REAL_HOME, 'dsh-daily-cost', 'summary.json')
 
 /** 官方高峰价（元/百万 tokens）。 */
 const PRICES = {
@@ -26,6 +26,29 @@ const PRICES = {
   'deepseek-v4-pro': { cacheHit: 0.3, cacheMiss: 9, output: 27 },
 }
 const OFF_PEAK = 0.5
+/** 官方模型版本显示名 / 旧名 → 计费模型（与宿主同口径，独立列出）。 */
+const MODEL_ALIASES = {
+  'deepseek-v4-flash': 'deepseek-flash',
+  'deepseek-v4-flash-vision-exp': 'deepseek-flash',
+  'deepseek-v4.1-flash': 'deepseek-flash',
+  'deepseek-v4.1-flash-1017': 'deepseek-flash',
+  'deepseek-v4.1-flash-1214': 'deepseek-flash',
+  'deepseek-v4-pro-0813': 'deepseek-v4-pro',
+}
+/** DeepSeek Flash 同价家族：带版本前缀或日期/变体后缀的写法都按 Flash 计价。 */
+const FLASH_FAMILY = /^deepseek(?:-v?\d+(?:\.\d+)*)?-flash(?:[-_.][a-z0-9]+)*$/
+
+function priceFor(model) {
+  const key = String(model ?? '').trim().toLowerCase()
+  if (key.length === 0) return null
+  const bare = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
+  for (const candidate of [key, bare]) {
+    if (PRICES[candidate] !== undefined) return PRICES[candidate]
+    const canonical = MODEL_ALIASES[candidate] ?? (FLASH_FAMILY.test(candidate) ? 'deepseek-flash' : candidate)
+    if (PRICES[canonical] !== undefined) return PRICES[canonical]
+  }
+  return null
+}
 
 // --- 独立实现的时区/时段判定 ------------------------------------------------
 
@@ -52,7 +75,23 @@ function beijingTier(ms) {
 const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 const RE_ROUTE = /"provider":"([^"]+)","model":"([^"]+)"/
 const RE_TIME = /"time":(\d+)/
-const RE_USAGE = /"usage":\{"inputTokens":(\d+),"outputTokens":(\d+),"cacheReadTokens":(\d+),"cacheWriteTokens":(\d+)/
+
+/** 按字段名取 usage（不假设字段顺序/可选字段；DSH 0.3 的 totalTokens 位置不固定）。 */
+function parseUsage(line) {
+  const marker = '"usage":{'
+  const at = line.indexOf(marker)
+  if (at === -1) return null
+  const end = line.indexOf('}', at + marker.length)
+  if (end === -1) return null
+  const fragment = line.slice(at, end + 1)
+  const num = (name) => {
+    const m = new RegExp(`"${name}":(\\d+)`).exec(fragment)
+    return m === null ? null : Number(m[1])
+  }
+  const miss = num('inputTokens')
+  if (miss === null) return null
+  return { miss, out: num('outputTokens') ?? 0, hit: num('cacheReadTokens') ?? 0 }
+}
 
 function walk(dir, out) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -92,7 +131,7 @@ for (const file of walk(SESSIONS, [])) {
         continue
       }
       if (!line.includes('assistant/message')) continue
-      const usage = RE_USAGE.exec(line)
+      const usage = parseUsage(line)
       if (usage === null) continue
       const timeMatch = RE_TIME.exec(line)
       if (timeMatch === null) continue
@@ -100,10 +139,10 @@ for (const file of walk(SESSIONS, [])) {
       const { date, weekday, peak } = beijingTier(time)
       weekdayOfDay.set(date, weekday)
 
-      const price = PRICES[model] ?? null
-      const miss = Number(usage[1])
-      const out = Number(usage[2])
-      const hit = Number(usage[3])
+      const price = priceFor(model)
+      const miss = usage.miss
+      const out = usage.out
+      const hit = usage.hit
       const factor = peak ? 1 : OFF_PEAK
       const cost = price === null ? 0 : ((miss * price.cacheMiss + hit * price.cacheHit + out * price.output) / 1e6) * factor
 
@@ -121,7 +160,40 @@ for (const file of walk(SESSIONS, [])) {
 
 // --- 与插件快照对账 ---------------------------------------------------------
 
-const summary = JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8'))
+// 用当前源码在临时 DSH_HOME 里重折一遍真实日志，读它落盘的快照；
+// 不依赖桌面上是否已经重启、也不受快照默认只返回 30 天的限制。
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-daily-cost-peak-'))
+process.env.DSH_HOME = temp // 不建 sessions 子目录：watch 失败后退回轮询，不占住临时目录
+const { apply } = await import(pathToFileURL(path.join(import.meta.dirname, '..', 'index.js')).href)
+apply(
+  {
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    effect: (fn) => fn(),
+    connection: undefined,
+    inject: () => {},
+  },
+  { extraSessionRoots: [SESSIONS], writeSummaryFile: true, refreshMs: 60000, defaultDays: 400 },
+)
+const snapshotPath = path.join(temp, 'dsh-daily-cost', 'summary.json')
+let summary = null
+for (let i = 0; i < 480; i++) {
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  if (!fs.existsSync(snapshotPath)) continue
+  try {
+    const candidate = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'))
+    if (candidate?.scan?.foldedEvents > 0) {
+      summary = candidate
+      break
+    }
+  } catch {
+    /* 还在写 */
+  }
+}
+if (summary === null) {
+  console.error('FAIL: 插件没有生成快照')
+  process.exit(1)
+}
+fs.rmSync(temp, { recursive: true, force: true })
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 
 console.log(`口径：北京时间（Intl timeZone=Asia/Shanghai，独立于宿主的 UTC+8 手算）`)

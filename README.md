@@ -30,12 +30,12 @@
 
 ### 价格：DeepSeek 官网现行价目
 
-来源 <https://api-docs.deepseek.com/zh-cn/quick_start/pricing/>（2026-09-10 04:00 UTC 起），
-单位 **元 / 百万 tokens**，下表是**高峰价**：
+来源 <https://api-docs.deepseek.com/zh-cn/quick_start/pricing/>（2026-12-24 核对，价格自
+2026-09-10 04:00 UTC 起未变），单位 **元 / 百万 tokens**，下表是**高峰价**：
 
 | 模型 | 缓存命中 | 缓存未命中 | 输出 |
 |---|---|---|---|
-| `deepseek-flash`（DeepSeek-V4.1-Flash） | 0.04 | 2 | 8 |
+| `deepseek-flash`（DeepSeek-V4.1-Flash-1214） | 0.04 | 2 | 8 |
 | `deepseek-v4-pro`（DeepSeek-V4-Pro-0813，官方已标注逐步下线） | 0.30 | 9 | 27 |
 
 规则（与官网一致）：
@@ -46,9 +46,20 @@
 * 费用 = Σ(各计费项 token 数 × 对应单价) ÷ 1e6，**逐次调用**按当时所属时段计价；
 * 没有起步价、按次费、阶梯价，也没有缓存写入费。
 
-旧模型名 `deepseek-v4-flash`、`deepseek-v4-flash-vision-exp` 会自动按 Flash 价计。
-**其它 provider / 模型**（例如走 newapi 中转的）不在官方价目表里，会以 `priced: false` 单列出来，
-金额按 0 计——看到这一行说明有未定价的调用。
+**模型名归一**：会话日志里的 `request/header.config.model` 是请求时发给 provider 的名字。
+走官方 API 时是 `deepseek-flash`；走 newapi 等 OpenAI 兼容中转时，同一模型常以版本显示名
+（`DeepSeek-V4.1-Flash-1214`、`DeepSeek-V4.1-Flash-1017`、`DeepSeek-V4.1-Flash`）出现。
+DeepSeek Flash 是**同一个价格桶**：`deepseek-flash`、`DeepSeek-V4.1-Flash-1214`、
+`DeepSeek-V4.1-Flash-1017`、`DeepSeek-V4.1-Flash`，以及同家族其它版本/日期/`vision-exp` 变体
+（`deepseek-v4-flash`、`deepseek-flash-1214`、`DeepSeek-V4.2-Flash-0301` 等）都按上表的
+Flash 单价计。插件用 `FLASH_FAMILY` 规则整体归一，不再逐个枚举版本号；带 `供应商/` 前缀、
+大小写不同、以及用户 `modelAliases` 映射到家族名的写法同样生效。`prices` 里显式写出的
+原始模型名优先于归一（某个变体日后若单独定价，直接给它写一条即可）。
+
+Pro 的版本名 `deepseek-v4-pro-0813` 归一到 `deepseek-v4-pro`。**不会因为模型名带版本号就算成 0 元**。
+
+**其它厂商的模型**（newapi 里的 `qwen*`、`glm*`、`gpt*`、`claude*` 等）不在 DeepSeek 官方价目表里，
+继续以 `priced: false` 单列、金额按 0 计；需要计入时用下面的 `prices` / `modelAliases` 自行补。
 
 ### 日界与时段
 
@@ -96,6 +107,8 @@ DSH 0.2.2 起，会话标题栏把标题和 actions 槽位包进 `.titleCluster`
     holidays: ['2026-10-01', '2026-10-02']   # 法定节假日（全天算空闲），默认空
     prices:                  # 覆盖/补充价目（按高峰价给，单位 元/百万 tokens）
       deepseek-flash: { cacheHit: 0.04, cacheMiss: 2, output: 8 }
+    modelAliases:            # 可选：中转/自定义模型名 → 价目表里的计费模型（大小写不敏感）
+      relay/my-deepseek: deepseek-flash
     extraSessionRoots: []    # 额外的 sessions 根（比如 ~/.dsh/sessions）
     retainDays: 120          # 账本保留天数
     refreshMs: 20000         # 兜底轮询间隔；实时性主要靠 fs.watch
@@ -160,7 +173,9 @@ node tools/api-probe.cjs
 ```powershell
 node test/run.mjs       # 宿主半边：把真实会话日志折一遍，并与一份独立实现逐日比对
 node test/client.mjs    # 浏览器半边：用真 React + react-dom/server 渲染 6 种情形（含 portal 出口）
+node test/peak.mjs      # 高峰/空闲与金额：独立按官网价目重算，逐日对账 cost/costPeak/costOffPeak
 node test/holidays.mjs  # 节假日计价：同一批日志折两遍（含/不含「今天」为节假日），金额应恰好 ×0.5
+node test/pricing.mjs   # 合成日志：模型版本名/旧名/中转前缀/自定义别名都能定价，其它厂商仍未定价
 ```
 
 `test/holidays.mjs` 是**对照实验**，验证的不只是「配置被读到」，而是「配置真的改变了计价」：
@@ -178,6 +193,10 @@ B 列为节假日 : cost 1.4106  peak 0       offPeak 1.4106
 `test/run.mjs` 的判据是**差分**：今天以前的每一天必须与独立实现（正则提取、逐帧处理，
 与宿主的「前缀快判 + 花括号配对」是两条不同路径）**逐字节一致**；今天允许有偏差
 （两份读数之间还在写入），但插件不能多算。
+
+`test/run.mjs` / `test/peak.mjs` 已适配 DSH 0.3 的用量格式：`usage` 字段顺序不固定，
+`cacheWriteTokens` 可能缺省，`totalTokens` / `reasoningTokens` 等非计费字段可能夹在中间；
+两处独立实现都按字段名取值，不再假设固定的 JSON 顺序。
 
 ---
 
@@ -281,6 +300,7 @@ profile   = desktop
   会回显当前生效的清单）。填之前，节假日里的那 6 个小时会按高峰（2 倍）计价。
 * **只统计 provider 真的报了用量的调用**：失败/中断、最终没落 `assistant/message` 的尝试不计。
   日志里每个 `assistant/message` 记一次（含重试的多次尝试）。
-* **未定价模型按 0 计**并单独列出（`priced: false`）。
+* **未定价模型按 0 计**并单独列出（`priced: false`）。DeepSeek 自家的版本显示名已内置归一；
+  其它厂商或中转自定义名需要在 `prices` 或 `modelAliases` 里补。
 * **历史区间**：日志文件存在就能重算；`retainDays` 只限制内存账本保留多久。
 * 价格取自官网现行价目，官方调价后请同步 `prices`。

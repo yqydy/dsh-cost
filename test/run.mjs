@@ -23,7 +23,27 @@ const SESSIONS = path.join(REAL_HOME, 'sessions')
 const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 const RE_ROUTE = /"provider":"([^"]+)","model":"([^"]+)"/
 const RE_TIME = /"time":(\d+)/
-const RE_USAGE = /"usage":\{"inputTokens":(\d+),"outputTokens":(\d+),"cacheReadTokens":(\d+),"cacheWriteTokens":(\d+)/
+
+/**
+ * 从一行里取出 usage 的三个计费字段。
+ * DSH 0.3 起字段顺序/可选字段会变（`totalTokens` 可能夹在中间，`cacheWriteTokens` 可能缺省），
+ * 所以按字段名在 usage 对象字面量里分别取，不假设固定顺序。
+ */
+function parseUsage(line) {
+  const marker = '"usage":{'
+  const at = line.indexOf(marker)
+  if (at === -1) return null
+  const end = line.indexOf('}', at + marker.length)
+  if (end === -1) return null
+  const fragment = line.slice(at, end + 1)
+  const num = (name) => {
+    const m = new RegExp(`"${name}":(\\d+)`).exec(fragment)
+    return m === null ? null : Number(m[1])
+  }
+  const miss = num('inputTokens')
+  if (miss === null) return null
+  return { miss, out: num('outputTokens') ?? 0, hit: num('cacheReadTokens') ?? 0 }
+}
 
 const pad = (n) => String(n).padStart(2, '0')
 function dayKeyOf(ms) {
@@ -72,16 +92,16 @@ for (const file of walk(SESSIONS, [])) {
         continue
       }
       if (!line.includes('assistant/message')) continue
-      const usage = RE_USAGE.exec(line)
+      const usage = parseUsage(line)
       if (usage === null) continue
       const timeMatch = RE_TIME.exec(line)
       if (timeMatch === null) continue
       const key = dayKeyOf(Number(timeMatch[1]))
       const day = independent.get(key) ?? { calls: 0, miss: 0, hit: 0, out: 0, models: new Set() }
       day.calls += 1
-      day.miss += Number(usage[1])
-      day.out += Number(usage[2])
-      day.hit += Number(usage[3])
+      day.miss += usage.miss
+      day.out += usage.out
+      day.hit += usage.hit
       day.models.add(model ?? 'unknown')
       independent.set(key, day)
     }
@@ -104,7 +124,8 @@ apply(
     connection: undefined,
     inject: () => {},
   },
-  { extraSessionRoots: [SESSIONS], writeSummaryFile: true, refreshMs: 60000 },
+  // 快照默认只带最近 defaultDays 个有调用的日期；差分自检要看全部历史，所以放大到 400。
+  { extraSessionRoots: [SESSIONS], writeSummaryFile: true, refreshMs: 60000, defaultDays: 400 },
 )
 
 const snapshotPath = path.join(temp, 'dsh-daily-cost', 'summary.json')
@@ -178,7 +199,9 @@ if (summary === null) {
   if (summary.scan.skips !== 0) fail(`出现跳帧 skip=${summary.scan.skips}`)
   if (summary.scan.resets !== 0) fail(`出现重折 reset=${summary.scan.resets}`)
   if (!(summary.all.cost > 0)) fail('总金额为 0')
-  if (summary.models.some((m) => m.priced === false)) fail('有未定价模型')
+  // newapi 中转里的其它厂商模型按设计保持未定价；DeepSeek 自家的模型（含版本显示名）必须都能定价。
+  const unpricedDeepSeek = summary.models.filter((m) => m.priced === false && /deepseek/i.test(m.model))
+  if (unpricedDeepSeek.length > 0) fail(`有未定价的 DeepSeek 模型：${unpricedDeepSeek.map((m) => m.model).join(', ')}`)
   if (summary.scan.lastError !== null) fail(`扫描有错：${summary.scan.lastError}`)
   if (summary.today.costPeak < 0 || summary.today.costOffPeak < 0) fail('金额为负')
 }

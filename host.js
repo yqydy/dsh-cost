@@ -70,11 +70,39 @@ const DEFAULT_PRICES_USD = {
   'deepseek-flash': { cacheHit: 0.006, cacheMiss: 0.3, output: 1.2 },
   'deepseek-v4-pro': { cacheHit: 0.044, cacheMiss: 1.32, output: 3.96 },
 }
-/** 旧模型名 → 现行模型（官方说明：旧名仍可调用，由 V4.1-Flash 提供服务并按 Flash 计费）。 */
+/**
+ * 模型显示名 / 旧名 → 官方价目表里的计费模型。
+ *
+ * 官方价目只有 `deepseek-flash` 与 `deepseek-v4-pro` 两个计费键，但会话日志里的
+ * `request/header.config.model` 记的是**请求时发给 provider 的模型名**。走官方 API 时
+ * 它是 `deepseek-flash`；走 newapi / 其它 OpenAI 兼容中转时，同一模型常常用带版本号
+ * 的显示名（例如 `DeepSeek-V4.1-Flash-1214`）。不归一的话这些调用会被算成 `priced:false`
+ * 并按 0 计。
+ *
+ * 官方说明：旧名 `deepseek-v4-flash`、`deepseek-v4-flash-vision-exp` 仍可调用，由
+ * V4.1-Flash 提供服务并按 Flash 价格计费；V4.1-Flash-1017 / 1214 是同一 API 模型的
+ * 版本快照，调用方式与价格不变。`deepseek-v4-pro-0813` 是 Pro 的版本名。
+ *
+ * Flash 是同一价格桶：`deepseek-flash` 以及带版本前缀/日期/变体后缀的整个
+ * deepseek-flash 家族（见 FLASH_FAMILY）都按同一份 Flash 单价，不再逐个枚举版本号。
+ *
+ * 这里只收 DeepSeek 自家模型；其它厂商的模型（qwen / glm / gpt / claude …）保持未定价，
+ * 由用户通过 `prices` 或 `modelAliases` 自行配置。`prices` 里显式写出的原始模型名优先于归一。
+ */
 const MODEL_ALIASES = {
   'deepseek-v4-flash': 'deepseek-flash',
   'deepseek-v4-flash-vision-exp': 'deepseek-flash',
+  'deepseek-v4.1-flash': 'deepseek-flash',
+  'deepseek-v4.1-flash-1017': 'deepseek-flash',
+  'deepseek-v4.1-flash-1214': 'deepseek-flash',
+  'deepseek-v4-pro-0813': 'deepseek-v4-pro',
 }
+/**
+ * DeepSeek Flash 家族：`deepseek-flash`、`deepseek-v4-flash`、`deepseek-v4.1-flash-1214`、
+ * `deepseek-flash-1214`、`deepseek-v4.1-flash-vision-exp` 等。可选的 `-v<版本>`、
+ * 任意数量的 `-日期/变体` 后缀都归到同一个计费键 `deepseek-flash`；不匹配带冒号等其它后缀的别名。
+ */
+const FLASH_FAMILY = /^deepseek(?:-v?\d+(?:\.\d+)*)?-flash(?:[-_.][a-z0-9]+)*$/
 
 const DEFAULTS = {
   currency: 'CNY',
@@ -96,6 +124,11 @@ const DEFAULTS = {
   writeSummaryFile: true,
   /** 价格覆盖：{ '模型名': { cacheHit, cacheMiss, output } }，按高峰价给。 */
   prices: null,
+  /**
+   * 模型别名：{ '中转/供应商返回的模型名': '价目表里的计费模型' }。
+   * 用于中转改名、自定义模型名；值必须能在 `prices` 里找到（或本身就是内置别名）。
+   */
+  modelAliases: null,
 }
 
 // ---------------------------------------------------------------------------
@@ -178,15 +211,29 @@ function isEvent(line, type) {
 // 价目表与成本
 // ---------------------------------------------------------------------------
 
+/** 把模型名归一到价目表里的计费键（已小写、去掉供应商前缀后传入）。 */
+function canonicalModelKey(name) {
+  if (MODEL_ALIASES[name] !== undefined) return MODEL_ALIASES[name]
+  if (FLASH_FAMILY.test(name)) return 'deepseek-flash'
+  return name
+}
+
 /** 取模型的高峰价；未定价返回 null。 */
-function priceOf(model, prices) {
+function priceOf(model, prices, aliases = {}) {
   const key = String(model ?? '').trim().toLowerCase()
   if (key.length === 0) return null
   const bare = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
-  const candidates = [key, bare, MODEL_ALIASES[bare]]
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string') continue
+  const rawCandidates = [key, bare, aliases[key], aliases[bare]].filter((candidate) => typeof candidate === 'string')
+  // 1) 原始模型名（含用户别名目标）若在 prices 里有专属条目，优先使用。
+  for (const candidate of rawCandidates) {
     const hit = prices[candidate]
+    if (hit !== undefined) return hit
+  }
+  // 2) 否则归一到官方计费键：显式别名、整个 Flash 家族、以及带前缀/大小写/用户别名的情况。
+  for (const candidate of rawCandidates) {
+    const canonical = canonicalModelKey(candidate)
+    if (canonical === candidate) continue
+    const hit = prices[canonical]
     if (hit !== undefined) return hit
   }
   return null
@@ -251,7 +298,7 @@ function foldText(state, text, cfg) {
     const date = dayKey(time)
     const model = state.model ?? 'unknown'
     const tier = tierOf(time, cfg)
-    const price = priceOf(model, cfg.prices)
+    const price = priceOf(model, cfg.prices, cfg.modelAliases)
     const factor = tier === 'peak' ? 1 : cfg.offPeakDiscount
     const miss = usage.inputTokens ?? 0
     const hit = usage.cacheReadTokens ?? 0
@@ -562,6 +609,15 @@ function normalizeConfig(raw, log) {
       prices[String(model).trim().toLowerCase()] = { cacheHit, cacheMiss, output }
     }
   }
+  // 用户别名同样统一小写键，大小写不影响匹配；值只做 trim/lower，找不到价格时仍是未定价。
+  const modelAliases = {}
+  if (input.modelAliases !== null && typeof input.modelAliases === 'object') {
+    for (const [model, target] of Object.entries(input.modelAliases)) {
+      const from = String(model).trim().toLowerCase()
+      const to = typeof target === 'string' ? target.trim().toLowerCase() : ''
+      if (from.length > 0 && to.length > 0) modelAliases[from] = to
+    }
+  }
 
   const windows = []
   const rawWindows = Array.isArray(input.peakWindows) ? input.peakWindows : DEFAULTS.peakWindows
@@ -588,6 +644,7 @@ function normalizeConfig(raw, log) {
   return {
     currency,
     prices,
+    modelAliases,
     offPeakDiscount: Number.isFinite(Number(input.offPeakDiscount)) ? Number(input.offPeakDiscount) : DEFAULTS.offPeakDiscount,
     peakWindows: windows,
     holidaySet: new Set(holidays),
