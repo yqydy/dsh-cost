@@ -296,7 +296,7 @@ function newDay() {
 }
 
 function newModelAgg(model, provider, official, priced) {
-  return { model, provider, official, calls: 0, miss: 0, hit: 0, out: 0, write: 0, cost: 0, priced }
+  return { model, provider, official, calls: 0, miss: 0, hit: 0, out: 0, write: 0, cost: 0, costPeak: 0, costOffPeak: 0, priced }
 }
 
 /**
@@ -393,6 +393,8 @@ function foldText(state, text, cfg) {
     agg.out += out
     agg.write += write
     agg.cost += cost
+    agg.costPeak += costPeak
+    agg.costOffPeak += costOffPeak
     state.foldedEvents += 1
   }
 }
@@ -514,6 +516,8 @@ function addModelAgg(targetMap, source) {
   target.out += source.out
   target.write += source.write
   target.cost += source.cost
+  target.costPeak += source.costPeak ?? 0
+  target.costOffPeak += source.costOffPeak ?? 0
 }
 
 function addBucket(target, source) {
@@ -565,6 +569,8 @@ function modelView(agg) {
     official: agg.official,
     calls: agg.calls,
     cost: round(agg.cost, 4),
+    costPeak: round(agg.costPeak ?? 0, 4),
+    costOffPeak: round(agg.costOffPeak ?? 0, 4),
     tokens: { miss: agg.miss, hit: agg.hit, out: agg.out, write: agg.write },
     priced: agg.priced,
   }

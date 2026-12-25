@@ -90,10 +90,11 @@ provider id 不是上面两个值的路由，用 `officialProviders` 配置把�
 
 * **胶囊**：会话标题栏右侧 `今日 ¥17.68`。取不到数据时显示 `—`。
 * **点开**：下方弹出浮层（portal 到 `document.body` 的 `fixed` 定位层，**不占布局、不推动输入框**）：
-  今日总金额与调用次数、两块来源卡片（**官方 API** 与**非官方**各自金额、调用数，
-  非官方下方标注「按 DeepSeek 官方价目估算」）、未命中/命中/输出 token、缓存命中率、
-  高峰/空闲拆分、近 7 天柱状（深色=官方、橙色=非官方；悬停显示两者金额与高峰/空闲）、
-  按模型明细表（每个模型下方标注官方/非官方及 provider）、价格与时段规则说明。
+  今日总金额与调用次数、两块来源卡片（**官方 API** 与**非官方**各自金额、调用数，以及各自的
+  **高峰 / 空闲**金额；非官方下方标注「按 DeepSeek 官方价目估算」）、未命中/命中/输出 token、
+  缓存命中率、高峰/空闲总拆分、近 7 天双条柱状（**上条**深色=官方、橙色=非官方，**下条**
+  深色=高峰、浅色=空闲；悬停显示四项金额）、按模型明细表（每个模型下方标注官方/非官方及
+  provider，费用悬停显示该模型的高峰/空闲计费）、价格与时段规则说明。
   胶囊仍显示今日合计（官方 + 非官方估算），悬停 tooltip 里分别列出两者金额。
 * **收起**：点浮层外任意处，或按 `Esc`。
 * 文案跟 `<html lang>` 在中文/英文之间切换。
@@ -188,7 +189,8 @@ DSH 0.2.2 起，会话标题栏把标题和 actions 槽位包进 `.titleCluster`
   `official` 与 `nonOfficial` 两个桶：`{ calls, tokens, cost, costPeak, costOffPeak }`；
   顶层 `cost` / `costPeak` / `costOffPeak` 是两者的合计。
 * `models[]` 每一项带 `provider` 与 `official` 布尔值，按 `provider + model` 分组，
-  行内 `cost` 属于对应的桶。`days[].models` 同形。
+  行内 `cost` 属于对应的桶，`costPeak` / `costOffPeak` 是该模型的高峰/空闲拆分。
+  `days[].models` 同形。
 * `<DSH_HOME>/dsh-daily-cost/summary.json` —— 同一份内容的落盘快照，任何变化后重写（原子写）。
   排查问题先看它：`scan.lastError` 有没有错、`route.registered` 是不是 true。
 

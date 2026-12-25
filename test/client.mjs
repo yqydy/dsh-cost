@@ -110,32 +110,32 @@ const SAMPLE = {
     calls: 846,
     tokens: { miss: 2574843, hit: 288974720, out: 825872, write: 0 },
     cost: 11.6578,
-    costPeak: 0,
-    costOffPeak: 11.6578,
+    costPeak: 7.0,
+    costOffPeak: 4.6578,
     official: {
       calls: 700,
       tokens: { miss: 2000000, hit: 240000000, out: 700000, write: 0 },
       cost: 8.5,
-      costPeak: 0,
-      costOffPeak: 8.5,
+      costPeak: 6.0,
+      costOffPeak: 2.5,
     },
     nonOfficial: {
       calls: 146,
       tokens: { miss: 574843, hit: 48974720, out: 125872, write: 0 },
       cost: 3.1578,
-      costPeak: 0,
-      costOffPeak: 3.1578,
+      costPeak: 1.0,
+      costOffPeak: 2.1578,
     },
     models: [],
   },
   days: [
-    { date: '2026-10-10', cost: 11.6578, costPeak: 0, costOffPeak: 11.6578, calls: 846, tokens: { miss: 2574843, hit: 288974720, out: 825872 }, official: { calls: 700, cost: 8.5 }, nonOfficial: { calls: 146, cost: 3.1578 }, models: [] },
-    { date: '2026-10-09', cost: 83.8174, costPeak: 70.3268, costOffPeak: 13.4907, calls: 2991, tokens: { miss: 11033325, hit: 1383392128, out: 2488222 }, official: { calls: 2500, cost: 70.0 }, nonOfficial: { calls: 491, cost: 13.8174 }, models: [] },
-    { date: '2026-10-08', cost: 49.1083, costPeak: 42.2487, costOffPeak: 6.8596, calls: 1863, tokens: { miss: 5662159, hit: 803564160, out: 1562629 }, official: { calls: 1600, cost: 40.0 }, nonOfficial: { calls: 263, cost: 9.1083 }, models: [] },
+    { date: '2026-10-10', cost: 11.6578, costPeak: 7.0, costOffPeak: 4.6578, calls: 846, tokens: { miss: 2574843, hit: 288974720, out: 825872 }, official: { calls: 700, cost: 8.5, costPeak: 6.0, costOffPeak: 2.5 }, nonOfficial: { calls: 146, cost: 3.1578, costPeak: 1.0, costOffPeak: 2.1578 }, models: [] },
+    { date: '2026-10-09', cost: 83.8174, costPeak: 70.3268, costOffPeak: 13.4906, calls: 2991, tokens: { miss: 11033325, hit: 1383392128, out: 2488222 }, official: { calls: 2500, cost: 70.0, costPeak: 60.0, costOffPeak: 10.0 }, nonOfficial: { calls: 491, cost: 13.8174, costPeak: 10.3268, costOffPeak: 3.4906 }, models: [] },
+    { date: '2026-10-08', cost: 49.1083, costPeak: 42.2487, costOffPeak: 6.8596, calls: 1863, tokens: { miss: 5662159, hit: 803564160, out: 1562629 }, official: { calls: 1600, cost: 40.0, costPeak: 36.0, costOffPeak: 4.0 }, nonOfficial: { calls: 263, cost: 9.1083, costPeak: 6.2487, costOffPeak: 2.8596 }, models: [] },
   ],
   models: [
-    { model: 'deepseek-flash', provider: 'deepseek-official', official: true, calls: 6644, cost: 171.1539, tokens: { miss: 23396099, hit: 2604786560, out: 6444660 }, priced: true },
-    { model: 'some-unpriced-model', provider: 'news', official: false, calls: 3, cost: 0, tokens: { miss: 100, hit: 0, out: 10 }, priced: false },
+    { model: 'deepseek-flash', provider: 'deepseek-official', official: true, calls: 6644, cost: 171.1539, costPeak: 120.0, costOffPeak: 51.1539, tokens: { miss: 23396099, hit: 2604786560, out: 6444660 }, priced: true },
+    { model: 'some-unpriced-model', provider: 'news', official: false, calls: 3, cost: 0, costPeak: 0, costOffPeak: 0, tokens: { miss: 100, hit: 0, out: 10 }, priced: false },
   ],
 }
 
@@ -156,6 +156,12 @@ console.log('--- 情形 1：中文 + 已展开 + 有数据 ---')
   ok(html.includes('deepseek-official'), '模型行没有标注官方 provider')
   ok(html.includes('news'), '模型行没有标注非官方 provider')
   ok(html.includes('估算'), '缺少非官方估算说明')
+  ok(html.includes('上条：官方 / 非官方'), '近 7 天缺少来源图例')
+  ok(html.includes('下条：高峰 / 空闲'), '近 7 天缺少高峰/空闲图例')
+  ok(html.includes('高峰 ¥6.00 · 空闲 ¥2.50'), '官方卡片缺少高峰/空闲计费')
+  ok(html.includes('高峰 ¥1.00 · 空闲 ¥2.16'), '非官方卡片缺少高峰/空闲计费')
+  ok(html.includes('高峰 ¥7.00 / 空闲 ¥4.66'), '逐日 tooltip 缺少高峰/空闲计费')
+  ok(html.includes('高峰 ¥120.0 / 空闲 ¥51.15'), '模型费用缺少高峰/空闲 tooltip')
   ok(html.includes('缓存命中率'), '缺少缓存命中率')
   ok(html.includes('99.1%'), '缓存命中率数值不对')
   ok(html.includes('09:00-12:00'), '缺少时段规则说明')
@@ -213,6 +219,7 @@ console.log('\n--- 情形 7：旧版无拆分快照的兼容 ---')
   const html = render({ lang: 'zh-CN', values: ['zh', legacy, null, true, false] })
   ok(html.includes('¥11.66'), '旧版快照缺少今日金额')
   ok(!html.includes('官方 API'), '旧版快照不应显示来源拆分')
+  ok(html.includes('高峰 / 空闲'), '旧版快照缺少高峰/空闲图例')
 }
 
 if (failures === 0) console.log('\nOK：浏览器半边在 7 种情形下都正常渲染')

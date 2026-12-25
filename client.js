@@ -84,6 +84,8 @@ window.__ModuleLoader__.load({
         official: '官方 API',
         nonOfficial: '非官方',
         estimateNote: '非官方调用按 DeepSeek 官方价目估算，实际扣费以各渠道为准。',
+        barLegendBoth: '上条：官方 / 非官方 · 下条：高峰 / 空闲',
+        barLegendNoSource: '高峰 / 空闲',
         priceNote: '价格：DeepSeek 官网（元/百万 tokens，高峰价）',
         peakNote: '高峰：北京时间周一至周五 09:00-12:00、14:00-18:00（法定节假日除外），其余为空闲且按半价。',
         windowNote: '统计口径：本机全部会话日志（含子代理），按北京时间分日。',
@@ -112,6 +114,8 @@ window.__ModuleLoader__.load({
         official: 'Official API',
         nonOfficial: 'Non-official',
         estimateNote: 'Non-official calls are estimated at DeepSeek list prices; actual charges depend on the provider.',
+        barLegendBoth: 'Top: Official / Non-official · Bottom: Peak / Off-peak',
+        barLegendNoSource: 'Peak / Off-peak',
         priceNote: 'Prices: DeepSeek official list (per 1M tokens, peak rate)',
         peakNote: 'Peak: Mon-Fri 09:00-12:00 & 14:00-18:00 Beijing time (excl. statutory holidays); all other times are off-peak at half price.',
         windowNote: 'Scope: every local session log (subagents included), grouped by Beijing date.',
@@ -230,9 +234,11 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-tertiary, #8b8b8b)',
         fontSize: '11px',
       },
-      dayRow: { display: 'grid', gridTemplateColumns: '74px 1fr 62px', alignItems: 'center', gap: '8px', marginBottom: '2px' },
+      barLegend: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px', lineHeight: '14px', marginBottom: '3px' },
+      dayRow: { display: 'grid', gridTemplateColumns: '74px 1fr 62px', alignItems: 'center', gap: '8px', marginBottom: '4px' },
       dayLabel: { fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary, #6b6b6b)' },
-      barTrack: { height: '6px', borderRadius: '999px', background: 'var(--dsw-alias-fill-l2, rgba(0,0,0,.06))', overflow: 'hidden' },
+      barStack: { display: 'flex', flexDirection: 'column', gap: '2px' },
+      barTrack: { height: '5px', borderRadius: '999px', background: 'var(--dsw-alias-fill-l2, rgba(0,0,0,.06))', overflow: 'hidden' },
       barPeak: { height: '100%', background: 'var(--dsw-alias-state-business-primary, #2f6fed)', borderRadius: '999px 0 0 999px' },
       barOff: { height: '100%', background: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #2f6fed) 45%, transparent)' },
       barNonOfficial: { height: '100%', background: 'var(--dsw-alias-state-warning-primary, #d97706)' },
@@ -481,6 +487,7 @@ window.__ModuleLoader__.load({
                   h('div', { style: S.sourceLabel }, t.official),
                   h('div', { style: S.sourceCost }, money(officialToday?.cost ?? 0, currency)),
                   h('div', { style: S.sourceMeta }, `${t.calls} ${officialToday?.calls ?? 0}`),
+                  h('div', { style: S.sourceMeta }, `${t.peakShort} ${money(officialToday?.costPeak ?? 0, currency)} · ${t.offPeakShort} ${money(officialToday?.costOffPeak ?? 0, currency)}`),
                 ),
                 h(
                   'div',
@@ -488,6 +495,7 @@ window.__ModuleLoader__.load({
                   h('div', { style: S.sourceLabel }, t.nonOfficial),
                   h('div', { style: S.sourceCost }, money(nonOfficialToday?.cost ?? 0, currency)),
                   h('div', { style: S.sourceMeta }, `${t.calls} ${nonOfficialToday?.calls ?? 0}`),
+                  h('div', { style: S.sourceMeta }, `${t.peakShort} ${money(nonOfficialToday?.costPeak ?? 0, currency)} · ${t.offPeakShort} ${money(nonOfficialToday?.costOffPeak ?? 0, currency)}`),
                 ),
               ),
             )
@@ -515,6 +523,9 @@ window.__ModuleLoader__.load({
           panel.push(h('div', { key: 's7', style: S.sectionTitle }, t.last7))
           if (days.length === 0) {
             panel.push(h('div', { key: 's7empty', style: S.kvKey }, t.noData))
+          } else {
+            const daysHaveSplit = days.some((day) => day.official !== undefined || day.nonOfficial !== undefined)
+            panel.push(h('div', { key: 's7legend', style: S.barLegend }, daysHaveSplit ? t.barLegendBoth : t.barLegendNoSource))
           }
           for (const day of days) {
             const cost = Number(day.cost ?? 0)
@@ -527,6 +538,24 @@ window.__ModuleLoader__.load({
             const dayTitle = dayHasSplit
               ? `${t.official} ${money(day.official?.cost ?? 0, currency)} / ${t.nonOfficial} ${money(day.nonOfficial?.cost ?? 0, currency)} · ${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
               : `${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
+            const bar = (first, second) => h(
+              'span',
+              { style: S.barTrack },
+              h(
+                'span',
+                {
+                  style: {
+                    display: 'flex',
+                    width: `${width}%`,
+                    height: '100%',
+                    borderRadius: '999px',
+                    overflow: 'hidden',
+                  },
+                },
+                first,
+                second,
+              ),
+            )
             panel.push(
               h(
                 'div',
@@ -534,18 +563,16 @@ window.__ModuleLoader__.load({
                 h('span', { style: S.dayLabel }, day.date.slice(5)),
                 h(
                   'span',
-                  { style: S.barTrack },
-                  h('span', {
-                    style: {
-                      display: 'flex',
-                      width: `${width}%`,
-                      height: '100%',
-                      borderRadius: '999px',
-                      overflow: 'hidden',
-                    },
-                    },
-                    h('span', { style: { ...S.barPeak, width: `${dayHasSplit ? officialShare : peakShare}%` } }),
-                    h('span', { style: { ...(dayHasSplit ? S.barNonOfficial : S.barOff), width: `${100 - (dayHasSplit ? officialShare : peakShare)}%` } }),
+                  { style: S.barStack },
+                  dayHasSplit
+                    ? bar(
+                        h('span', { style: { ...S.barPeak, width: `${officialShare}%` } }),
+                        h('span', { style: { ...S.barNonOfficial, width: `${100 - officialShare}%` } }),
+                      )
+                    : null,
+                  bar(
+                    h('span', { style: { ...S.barPeak, width: `${peakShare}%` } }),
+                    h('span', { style: { ...S.barOff, width: `${100 - peakShare}%` } }),
                   ),
                 ),
                 h('span', { style: S.dayCost }, money(cost, currency)),
@@ -585,7 +612,14 @@ window.__ModuleLoader__.load({
                   h('td', { style: S.tdRight }, tokens(model.tokens?.miss)),
                   h('td', { style: S.tdRight }, tokens(model.tokens?.hit)),
                   h('td', { style: S.tdRight }, tokens(model.tokens?.out)),
-                  h('td', { style: S.tdRight }, money(model.cost, currency)),
+                  h(
+                    'td',
+                    {
+                      style: S.tdRight,
+                      title: `${t.peakShort} ${money(model.costPeak ?? 0, currency)} / ${t.offPeakShort} ${money(model.costOffPeak ?? 0, currency)}`,
+                    },
+                    money(model.cost, currency),
+                  ),
                 ),
               )
             }

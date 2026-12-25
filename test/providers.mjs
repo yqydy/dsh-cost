@@ -142,6 +142,8 @@ if (summary === null) {
     check(() => assert.ok(Math.abs(summary.all.cost - (officialCost + nonOfficialCost)) < 1e-4), `all.cost=${summary.all.cost}，期望 ${officialCost + nonOfficialCost}`)
     check(() => assert.equal(summary.all.official.tokens.miss, 1_000_000 * officialCalls), 'official tokens 不对')
     check(() => assert.equal(summary.all.nonOfficial.tokens.miss, 1_000_000 * nonOfficialCalls), 'nonOfficial tokens 不对')
+    check(() => assert.ok(Math.abs(summary.all.official.costPeak - officialCost) < 1e-4 && summary.all.official.costOffPeak === 0), 'all.official 高峰/空闲拆分不对')
+    check(() => assert.ok(Math.abs(summary.all.nonOfficial.costPeak - nonOfficialCost) < 1e-4 && summary.all.nonOfficial.costOffPeak === 0), 'all.nonOfficial 高峰/空闲拆分不对')
   }
 
   const day = Array.isArray(summary.days) ? summary.days.find((d) => d.date === '2026-12-24') : undefined
@@ -166,6 +168,7 @@ if (summary === null) {
     check(() => assert.equal(row.official, bucket === 'official'), `${name}: ${actualProvider} official=${row.official}，期望 ${bucket === 'official'}`)
     check(() => assert.equal(row.priced, priced), `${name}: ${actualModel} priced=${row.priced}，期望 ${priced}`)
     check(() => assert.ok(Math.abs(row.cost - cost) < 1e-4), `${name}: ${actualModel} cost=${row.cost}，期望 ${cost}`)
+    check(() => assert.ok(Math.abs(row.costPeak - cost) < 1e-4 && row.costOffPeak === 0), `${name}: ${actualModel} 高峰/空闲 costPeak=${row.costPeak} / ${row.costOffPeak}`)
     check(() => assert.equal(row.calls, 1), `${name}: ${actualModel} calls=${row.calls}，期望 1`)
     console.log(`${bucket.padEnd(11)} ${String(actualProvider).padEnd(20)} ${actualModel.padEnd(32)} priced=${row.priced} cost=${row.cost.toFixed(4)}`)
   }
