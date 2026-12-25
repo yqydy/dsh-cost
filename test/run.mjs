@@ -194,8 +194,10 @@ if (summary === null) {
   }
 
   const mineToday = independent.get(today) ?? { miss: 0, hit: 0, out: 0, calls: 0 }
-  if (summary.today.tokens.miss > mineToday.miss) fail('今天的 miss 比独立读数还多（不可能）')
-  if (summary.today.calls > mineToday.calls) fail('今天的调用数比独立读数还多（不可能）')
+  // 独立读数是先扫的、插件快照是后扫的：今天还在写入，插件读数只可能 >= 独立读数。
+  // 反向比较会把「两次扫描之间新增的调用」误判成多算；今天以前的日子已在上面逐日严格对账。
+  if (summary.today.tokens.miss < mineToday.miss) fail('今天的 miss 比先前的独立读数还少（数据丢失）')
+  if (summary.today.calls < mineToday.calls) fail('今天的调用数比先前的独立读数还少（数据丢失）')
   if (summary.scan.skips !== 0) fail(`出现跳帧 skip=${summary.scan.skips}`)
   if (summary.scan.resets !== 0) fail(`出现重折 reset=${summary.scan.resets}`)
   if (!(summary.all.cost > 0)) fail('总金额为 0')

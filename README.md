@@ -1,7 +1,8 @@
 # dsh-daily-cost —— DeepSeek 每日费用看板
 
-在 DSH 的**会话标题栏（顶部）**显示今天花在 DeepSeek 上的钱，点一下弹出明细：分项 token、
-高峰/空闲拆分、近 7 天、按模型。**实时**更新（宿主侧 `fs.watch` 增量折会话日志，界面每 15 秒取一次）。
+在 DSH 的**会话标题栏（顶部）**显示今天花在 DeepSeek 上的钱，点一下弹出明细：官方 API 与
+非官方渠道各自的花费、分项 token、高峰/空闲拆分、近 7 天、按模型。官方与非官方按 provider
+分桶计费、互不混算。**实时**更新（宿主侧 `fs.watch` 增量折会话日志，界面每 15 秒取一次）。
 
 > 源码仓库：<https://github.com/yqydy/dsh-cost>。开发目录就是仓库根目录，改完按「安装位置与文件」
 > 一节复制回 profile 即可。
@@ -21,8 +22,10 @@
 | `outputTokens` | 输出 | 输出 token |
 | `cacheWriteTokens` | 缓存写入 | **不计费**（DeepSeek 没有写入费/存储费） |
 
-事件自带的 `time` 决定它属于哪一天，以及当时算高峰还是空闲；同一会话里最近的
-`request/header.config.model` 决定用哪一档价格。
+事件自带的 `time` 决定它属于哪一天，以及当时算高峰还是空闲。每个 `assistant/message` 的
+`data.message.source` 记录这次实际调用的 `provider` 与 `model`（逐条准确）；没有 `source` 的
+旧日志回退到同一会话里最近的 `request/header.config`。模型决定用哪一档价格，provider 决定
+归入官方还是非官方。
 
 > 为什么不用会话投影：投影（`tokenUsage`）是**单会话累计**、没有时间戳，回答不了「今天花了多少」；
 > 而「今天」天然跨会话（主会话 + 子代理 + 其它窗口）。持久 session 日志是唯一同时带时间戳与
@@ -61,6 +64,22 @@ Pro 的版本名 `deepseek-v4-pro-0813` 归一到 `deepseek-v4-pro`。**不会�
 **其它厂商的模型**（newapi 里的 `qwen*`、`glm*`、`gpt*`、`claude*` 等）不在 DeepSeek 官方价目表里，
 继续以 `priced: false` 单列、金额按 0 计；需要计入时用下面的 `prices` / `modelAliases` 自行补。
 
+### 官方与非官方：按 provider 分开计费
+
+每次调用都会归入两个独立的计费桶之一：
+
+* **官方**：provider 是 DSH 自带的官方 DeepSeek 适配器，默认列表是
+  `deepseek-official`（官方 API Key 路由）和 `deepseek-account`（官方账号路由）。
+  官方桶按上表的 DeepSeek 官方价目计费，对应真实的官方 API 花费。
+* **非官方**：其它一切 provider（`news`、`newapi-account`、`guxiaozhi` 等中转/第三方
+  渠道，以及历史日志里没有 provider 的 `unknown`）。非官方桶仍按模型名套用同一张
+  DeepSeek 价目表给一个**估算金额**，但单独展示、单独汇总，不混进官方花费；实际扣费
+  以各渠道为准。不属于 DeepSeek 价目表的模型仍 `priced: false`、金额按 0 计。
+
+判断只看 provider，不看模型名，也不检查 base URL。如果自己建了一个直连官方 API、但
+provider id 不是上面两个值的路由，用 `officialProviders` 配置把它的 id 加进去即可；
+列表外的 provider 一律按非官方处理。
+
 ### 日界与时段
 
 一律按**北京时间（UTC+8）**。中国大陆不实行夏令时，所以是精确的固定偏移，与本机时区设置无关。
@@ -71,8 +90,11 @@ Pro 的版本名 `deepseek-v4-pro-0813` 归一到 `deepseek-v4-pro`。**不会�
 
 * **胶囊**：会话标题栏右侧 `今日 ¥17.68`。取不到数据时显示 `—`。
 * **点开**：下方弹出浮层（portal 到 `document.body` 的 `fixed` 定位层，**不占布局、不推动输入框**）：
-  今日金额与调用次数、未命中/命中/输出 token、缓存命中率、高峰/空闲拆分、
-  近 7 天柱状（深色=高峰、浅色=空闲）、按模型明细表、价格与时段规则说明。
+  今日总金额与调用次数、两块来源卡片（**官方 API** 与**非官方**各自金额、调用数，
+  非官方下方标注「按 DeepSeek 官方价目估算」）、未命中/命中/输出 token、缓存命中率、
+  高峰/空闲拆分、近 7 天柱状（深色=官方、橙色=非官方；悬停显示两者金额与高峰/空闲）、
+  按模型明细表（每个模型下方标注官方/非官方及 provider）、价格与时段规则说明。
+  胶囊仍显示今日合计（官方 + 非官方估算），悬停 tooltip 里分别列出两者金额。
 * **收起**：点浮层外任意处，或按 `Esc`。
 * 文案跟 `<html lang>` 在中文/英文之间切换。
 
@@ -109,6 +131,9 @@ DSH 0.2.2 起，会话标题栏把标题和 actions 槽位包进 `.titleCluster`
       deepseek-flash: { cacheHit: 0.04, cacheMiss: 2, output: 8 }
     modelAliases:            # 可选：中转/自定义模型名 → 价目表里的计费模型（大小写不敏感）
       relay/my-deepseek: deepseek-flash
+    officialProviders:       # 哪些 provider id 算官方 DeepSeek；默认如下
+      - deepseek-official
+      - deepseek-account
     extraSessionRoots: []    # 额外的 sessions 根（比如 ~/.dsh/sessions）
     retainDays: 120          # 账本保留天数
     refreshMs: 20000         # 兜底轮询间隔；实时性主要靠 fs.watch
@@ -116,8 +141,9 @@ DSH 0.2.2 起，会话标题栏把标题和 actions 槽位包进 `.titleCluster`
     writeSummaryFile: true   # 是否落盘快照
 ```
 
-改完保存即可：HMR 会重新组合 profile。**注意**：宿主半边的 js 由 Node 按 URL 缓存，
-改 `host.js` 这类宿主代码后要**重启应用**才会生效（见下文「改动与更新」）。
+改完保存即可：HMR 会重新组合 profile。改 `host.js` 这类宿主代码后，DSH 0.2.3 的
+`dsh-hmr` 会在重组合时替换已变化的插件代码；如果旧版 DSH 没有这层替换，再重启应用
+（见下文「改动与更新」）。
 
 > loader 的语义是 **config 整体替换**，但你**不必把全部键写全**：`host.js` 的
 > `normalizeConfig` 对缺失键一律回退到内置默认值。所以只想改节假日时，
@@ -156,7 +182,13 @@ DSH 0.2.2 起，会话标题栏把标题和 actions 槽位包进 `.titleCluster`
 
 * `GET /api/dsh-daily-cost/summary?days=30[&refresh=1]` —— 浏览器半边用的 JSON（同源、带
   Connection 的 cookie 认证）。字段：`today` / `yesterday` / `last7` / `last30` / `all` /
-  `days[]` / `models[]` / `prices` / `peakRule` / `scan` / `route`。
+  `days[]` / `models[]` / `officialProviders` / `prices` / `peakRule` / `scan` / `route`
+  （快照 schema `version: 2`）。
+* `today`、`yesterday`、`last7`、`last30`、`all` 以及 `days[]` 的每一项都带
+  `official` 与 `nonOfficial` 两个桶：`{ calls, tokens, cost, costPeak, costOffPeak }`；
+  顶层 `cost` / `costPeak` / `costOffPeak` 是两者的合计。
+* `models[]` 每一项带 `provider` 与 `official` 布尔值，按 `provider + model` 分组，
+  行内 `cost` 属于对应的桶。`days[].models` 同形。
 * `<DSH_HOME>/dsh-daily-cost/summary.json` —— 同一份内容的落盘快照，任何变化后重写（原子写）。
   排查问题先看它：`scan.lastError` 有没有错、`route.registered` 是不是 true。
 
@@ -172,27 +204,33 @@ node tools/api-probe.cjs
 
 ```powershell
 node test/run.mjs       # 宿主半边：把真实会话日志折一遍，并与一份独立实现逐日比对
-node test/client.mjs    # 浏览器半边：用真 React + react-dom/server 渲染 6 种情形（含 portal 出口）
+node test/client.mjs    # 浏览器半边：用真 React + react-dom/server 渲染 7 种情形（含 portal 出口与来源拆分）
 node test/peak.mjs      # 高峰/空闲与金额：独立按官网价目重算，逐日对账 cost/costPeak/costOffPeak
-node test/holidays.mjs  # 节假日计价：同一批日志折两遍（含/不含「今天」为节假日），金额应恰好 ×0.5
+node test/holidays.mjs  # 节假日计价：同一批固定合成日志折两遍（含/不含该日期为节假日）
 node test/pricing.mjs   # 合成日志：模型版本名/旧名/中转前缀/自定义别名都能定价，其它厂商仍未定价
+node test/providers.mjs # 官方/非官方分桶：官方 provider、中转、source 优先、header 回退与未定价模型
 ```
 
 `test/holidays.mjs` 是**对照实验**，验证的不只是「配置被读到」，而是「配置真的改变了计价」：
-同一批真实日志，A 不列任何节假日、B 把今天列为节假日 —— 今日金额应当恰好减半、
-token 数与调用数分毫不动、peak/offPeak 归属对调。实测（2026-10-16）：
+同一批固定合成日志（2026-12-24，含 10:00 高峰与 12:30 空闲两条调用），A 不列任何节假日、
+B 把该日期列为节假日 —— B 的 peak 归零、offPeak 等于 A 高峰部分减半再加 A 空闲部分，
+token 数与调用数分毫不动。实测：
 
 ```
-A 不列节假日 : cost 2.8211  peak 2.8211  offPeak 0
-B 列为节假日 : cost 1.4106  peak 0       offPeak 1.4106
+A 不列节假日 : cost 15.06  peak 10.04  offPeak 5.02
+B 列为节假日 : cost 10.04  peak 0      offPeak 10.04
 ```
 
-> 金额是快照里 `round(cost, 4)` 的量化值，所以该脚本的容差是 1e-3（断言「恰好减半」，
-> 不是「逐位相等」）。
+> 金额是快照里 `round(cost, 4)` 的量化值，所以该脚本的容差是 1e-3（断言的实质是
+> 「高峰部分恰好减半」，不是「逐位相等」）。
 
 `test/run.mjs` 的判据是**差分**：今天以前的每一天必须与独立实现（正则提取、逐帧处理，
 与宿主的「前缀快判 + 花括号配对」是两条不同路径）**逐字节一致**；今天允许有偏差
-（两份读数之间还在写入），但插件不能多算。
+（独立读数是先扫的、插件快照后扫，期间还在写入），插件今日读数只应不少于先前的独立读数。
+
+`test/providers.mjs` 用合成日志验证分桶：官方 provider 进 `official`，中转/第三方进
+`nonOfficial`；`message.source.provider` 与 `message.source.model` 优先于
+`request/header.config`，没有 source 时回退；非官方未定价模型保持 `priced: false`、金额 0。
 
 `test/run.mjs` / `test/peak.mjs` 已适配 DSH 0.3 的用量格式：`usage` 字段顺序不固定，
 `cacheWriteTokens` 可能缺省，`totalTokens` / `reasoningTokens` 等非计费字段可能夹在中间；
@@ -272,7 +310,7 @@ profile   = desktop
 |---|---|
 | `client.js`（界面） | 复制过去 → 宿主每 500ms 轮询 client bundle，变化走 `/plugins/events` 自动热重载；没生效就刷新页面 |
 | `locale\*.json` / `icon.svg` | 同上（插件列表显示） |
-| `host.js`（宿主逻辑） | **需要重启应用**：Node 的 ES 模块缓存按 URL 生效，进程内无法换代码 |
+| `host.js`（宿主逻辑） | 复制过去并触发 profile 重组合（刷新 `cordis.patch.yml` 的 recompose marker 注释或通过 Plugin Manager 重新组合）；DSH 0.2.3 的 `dsh-hmr` 会替换已变化的插件代码。旧版 DSH 无此能力时才需要重启 |
 | 配置（`config`） | 直接存盘，HMR 会重挂该行 |
 
 > 如果宿主没有自动重新组合 profile（插件没被登记进 boot 表），再跑
@@ -302,5 +340,8 @@ profile   = desktop
   日志里每个 `assistant/message` 记一次（含重试的多次尝试）。
 * **未定价模型按 0 计**并单独列出（`priced: false`）。DeepSeek 自家的版本显示名已内置归一；
   其它厂商或中转自定义名需要在 `prices` 或 `modelAliases` 里补。
+* **官方/非官方只按 provider id 判断**：默认只认 `deepseek-official`、`deepseek-account`；
+  自定义的官方直连路由需加入 `officialProviders`。非官方桶的金额是按 DeepSeek 模型价目表
+  套出来的估算，不是各中转渠道的真实账单。
 * **历史区间**：日志文件存在就能重算；`retainDays` 只限制内存账本保留多久。
 * 价格取自官网现行价目，官方调价后请同步 `prices`。

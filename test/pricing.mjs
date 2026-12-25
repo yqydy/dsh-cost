@@ -81,6 +81,8 @@ apply(
   {
     refreshMs: 60000,
     writeSummaryFile: true,
+    retainDays: 36500,
+    defaultDays: 400,
     modelAliases: { 'Relay/My-DS': 'DEEPSEEK-FLASH' },
     prices: { 'my-custom-model': { cacheHit: 1, cacheMiss: 2, output: 3 } },
   },
@@ -127,9 +129,14 @@ if (summary === null) {
     check(() => assert.equal(row.calls, 1), `${name}: ${model} calls=${row.calls}，期望 1`)
     console.log(`${row.priced ? '已定价' : '未定价'}  ${model.padEnd(36)} ${summary.currency} ${row.cost.toFixed(4)}`)
   }
-  check(() => assert.equal(summary.today.cost, 132.66), `today.cost=${summary.today.cost}，期望 132.66`)
+  // 固定日期的合成日志不能拿「今天」来对账，否则跨天运行就会失败；按北京日期 2026-12-24 取当天汇总。
+  const syntheticDay = Array.isArray(summary.days) ? summary.days.find((d) => d.date === '2026-12-24') : undefined
+  check(() => assert.ok(syntheticDay, 'days 里没有合成数据日期 2026-12-24'), '缺少 2026-12-24 日表')
+  if (syntheticDay) {
+    check(() => assert.equal(syntheticDay.cost, 132.66), `2026-12-24 cost=${syntheticDay.cost}，期望 132.66`)
+  }
   check(() => assert.equal(summary.scan.lastError, null), `扫描出错：${summary.scan.lastError}`)
-  console.log(`\n今日合计：${summary.currency} ${summary.today.cost}（${summary.today.calls} 次调用）`)
+  console.log(`\n2026-12-24 合计：${summary.currency} ${syntheticDay?.cost ?? 0}（${syntheticDay?.calls ?? 0} 次调用）`)
 }
 
 try {

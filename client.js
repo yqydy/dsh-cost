@@ -81,6 +81,9 @@ window.__ModuleLoader__.load({
         retry: '重试',
         noData: '暂无用量',
         unpriced: '未定价',
+        official: '官方 API',
+        nonOfficial: '非官方',
+        estimateNote: '非官方调用按 DeepSeek 官方价目估算，实际扣费以各渠道为准。',
         priceNote: '价格：DeepSeek 官网（元/百万 tokens，高峰价）',
         peakNote: '高峰：北京时间周一至周五 09:00-12:00、14:00-18:00（法定节假日除外），其余为空闲且按半价。',
         windowNote: '统计口径：本机全部会话日志（含子代理），按北京时间分日。',
@@ -106,6 +109,9 @@ window.__ModuleLoader__.load({
         retry: 'Retry',
         noData: 'No usage yet',
         unpriced: 'unpriced',
+        official: 'Official API',
+        nonOfficial: 'Non-official',
+        estimateNote: 'Non-official calls are estimated at DeepSeek list prices; actual charges depend on the provider.',
         priceNote: 'Prices: DeepSeek official list (per 1M tokens, peak rate)',
         peakNote: 'Peak: Mon-Fri 09:00-12:00 & 14:00-18:00 Beijing time (excl. statutory holidays); all other times are off-peak at half price.',
         windowNote: 'Scope: every local session log (subagents included), grouped by Beijing date.',
@@ -229,7 +235,20 @@ window.__ModuleLoader__.load({
       barTrack: { height: '6px', borderRadius: '999px', background: 'var(--dsw-alias-fill-l2, rgba(0,0,0,.06))', overflow: 'hidden' },
       barPeak: { height: '100%', background: 'var(--dsw-alias-state-business-primary, #2f6fed)', borderRadius: '999px 0 0 999px' },
       barOff: { height: '100%', background: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #2f6fed) 45%, transparent)' },
+      barNonOfficial: { height: '100%', background: 'var(--dsw-alias-state-warning-primary, #d97706)' },
       dayCost: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+      sourceRow: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', margin: '2px 0 6px' },
+      sourceCard: {
+        border: '0.5px solid var(--dsw-alias-border-l1, rgba(0,0,0,.12))',
+        borderRadius: 'var(--dsw-radius-sm, 6px)',
+        background: 'var(--dsw-alias-fill-l1, rgba(0,0,0,.03))',
+        padding: '4px 8px',
+      },
+      sourceLabel: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px' },
+      sourceCost: { fontSize: '14px', fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
+      sourceMeta: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px', fontVariantNumeric: 'tabular-nums' },
+      sourceNote: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px', lineHeight: '15px', marginBottom: '4px' },
+      modelSource: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px' },
       table: { width: '100%', borderCollapse: 'collapse', fontSize: '11px' },
       th: { textAlign: 'left', color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontWeight: 400, padding: '2px 6px 2px 0' },
       thRight: { textAlign: 'right', color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontWeight: 400, padding: '2px 0' },
@@ -323,6 +342,9 @@ window.__ModuleLoader__.load({
       const days = Array.isArray(data?.days) ? data.days.slice(0, 7) : []
       const scale = maxCost(days)
       const pillLabel = error !== null && data === null ? '—' : money(today?.cost ?? 0, currency)
+      const officialToday = today?.official
+      const nonOfficialToday = today?.nonOfficial
+      const hasSplit = officialToday !== undefined || nonOfficialToday !== undefined
 
       /** 量一次胶囊位置；浮层用 fixed 定位，所以滚动/缩放后要重新量。 */
       const measure = React.useCallback(() => {
@@ -390,7 +412,9 @@ window.__ModuleLoader__.load({
             ref: pillRef,
             type: 'button',
             style: S.pill,
-            title: `${t.title} · ${t.today} ${pillLabel}`,
+            title: hasSplit
+              ? `${t.title} · ${t.today} ${t.official} ${money(officialToday?.cost ?? 0, currency)} / ${t.nonOfficial} ${money(nonOfficialToday?.cost ?? 0, currency)}`
+              : `${t.title} · ${t.today} ${pillLabel}`,
             'aria-expanded': open,
             onClick: () => {
               const next = !open
@@ -446,6 +470,30 @@ window.__ModuleLoader__.load({
             ),
           )
 
+          if (hasSplit) {
+            panel.push(
+              h(
+                'div',
+                { key: 'sources', style: S.sourceRow },
+                h(
+                  'div',
+                  { style: S.sourceCard },
+                  h('div', { style: S.sourceLabel }, t.official),
+                  h('div', { style: S.sourceCost }, money(officialToday?.cost ?? 0, currency)),
+                  h('div', { style: S.sourceMeta }, `${t.calls} ${officialToday?.calls ?? 0}`),
+                ),
+                h(
+                  'div',
+                  { style: S.sourceCard },
+                  h('div', { style: S.sourceLabel }, t.nonOfficial),
+                  h('div', { style: S.sourceCost }, money(nonOfficialToday?.cost ?? 0, currency)),
+                  h('div', { style: S.sourceMeta }, `${t.calls} ${nonOfficialToday?.calls ?? 0}`),
+                ),
+              ),
+            )
+            panel.push(h('div', { key: 'sourceNote', style: S.sourceNote }, t.estimateNote))
+          }
+
           const tokensToday = today?.tokens ?? { miss: 0, hit: 0, out: 0 }
           const hitRate = (tokensToday.miss ?? 0) + (tokensToday.hit ?? 0) > 0
             ? ((tokensToday.hit ?? 0) / ((tokensToday.miss ?? 0) + (tokensToday.hit ?? 0))) * 100
@@ -472,10 +520,17 @@ window.__ModuleLoader__.load({
             const cost = Number(day.cost ?? 0)
             const width = scale > 0 ? Math.max(2, (cost / scale) * 100) : 0
             const peakShare = cost > 0 ? Math.min(100, Math.max(0, (Number(day.costPeak ?? 0) / cost) * 100)) : 0
+            const dayHasSplit = day.official !== undefined || day.nonOfficial !== undefined
+            const officialShare = cost > 0
+              ? Math.min(100, Math.max(0, (Number(day.official?.cost ?? 0) / cost) * 100))
+              : 0
+            const dayTitle = dayHasSplit
+              ? `${t.official} ${money(day.official?.cost ?? 0, currency)} / ${t.nonOfficial} ${money(day.nonOfficial?.cost ?? 0, currency)} · ${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
+              : `${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
             panel.push(
               h(
                 'div',
-                { key: `d-${day.date}`, style: S.dayRow, title: `${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}` },
+                { key: `d-${day.date}`, style: S.dayRow, title: dayTitle },
                 h('span', { style: S.dayLabel }, day.date.slice(5)),
                 h(
                   'span',
@@ -488,9 +543,9 @@ window.__ModuleLoader__.load({
                       borderRadius: '999px',
                       overflow: 'hidden',
                     },
-                  },
-                    h('span', { style: { ...S.barPeak, width: `${peakShare}%` } }),
-                    h('span', { style: { ...S.barOff, width: `${100 - peakShare}%` } }),
+                    },
+                    h('span', { style: { ...S.barPeak, width: `${dayHasSplit ? officialShare : peakShare}%` } }),
+                    h('span', { style: { ...(dayHasSplit ? S.barNonOfficial : S.barOff), width: `${100 - (dayHasSplit ? officialShare : peakShare)}%` } }),
                   ),
                 ),
                 h('span', { style: S.dayCost }, money(cost, currency)),
@@ -517,8 +572,15 @@ window.__ModuleLoader__.load({
               rows.push(
                 h(
                   'tr',
-                  { key: model.model },
-                  h('td', { style: S.td }, model.model, model.priced === false ? h('span', { style: S.kvKey }, ` (${t.unpriced})`) : null),
+                  { key: `${model.official === true ? 'official' : 'nonOfficial'}:${model.provider ?? ''}:${model.model}` },
+                  h(
+                    'td',
+                    { style: S.td },
+                    h('div', null, model.model, model.priced === false ? h('span', { style: S.kvKey }, ` (${t.unpriced})`) : null),
+                    model.provider === undefined && model.official === undefined
+                      ? null
+                      : h('div', { style: S.modelSource }, `${model.official === true ? t.official : t.nonOfficial}${model.provider ? ` · ${model.provider}` : ''}`),
+                  ),
                   h('td', { style: S.tdRight }, model.calls),
                   h('td', { style: S.tdRight }, tokens(model.tokens?.miss)),
                   h('td', { style: S.tdRight }, tokens(model.tokens?.hit)),

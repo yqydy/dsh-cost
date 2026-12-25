@@ -112,16 +112,30 @@ const SAMPLE = {
     cost: 11.6578,
     costPeak: 0,
     costOffPeak: 11.6578,
+    official: {
+      calls: 700,
+      tokens: { miss: 2000000, hit: 240000000, out: 700000, write: 0 },
+      cost: 8.5,
+      costPeak: 0,
+      costOffPeak: 8.5,
+    },
+    nonOfficial: {
+      calls: 146,
+      tokens: { miss: 574843, hit: 48974720, out: 125872, write: 0 },
+      cost: 3.1578,
+      costPeak: 0,
+      costOffPeak: 3.1578,
+    },
     models: [],
   },
   days: [
-    { date: '2026-10-10', cost: 11.6578, costPeak: 0, costOffPeak: 11.6578, calls: 846, tokens: { miss: 2574843, hit: 288974720, out: 825872 }, models: [] },
-    { date: '2026-10-09', cost: 83.8174, costPeak: 70.3268, costOffPeak: 13.4907, calls: 2991, tokens: { miss: 11033325, hit: 1383392128, out: 2488222 }, models: [] },
-    { date: '2026-10-08', cost: 49.1083, costPeak: 42.2487, costOffPeak: 6.8596, calls: 1863, tokens: { miss: 5662159, hit: 803564160, out: 1562629 }, models: [] },
+    { date: '2026-10-10', cost: 11.6578, costPeak: 0, costOffPeak: 11.6578, calls: 846, tokens: { miss: 2574843, hit: 288974720, out: 825872 }, official: { calls: 700, cost: 8.5 }, nonOfficial: { calls: 146, cost: 3.1578 }, models: [] },
+    { date: '2026-10-09', cost: 83.8174, costPeak: 70.3268, costOffPeak: 13.4907, calls: 2991, tokens: { miss: 11033325, hit: 1383392128, out: 2488222 }, official: { calls: 2500, cost: 70.0 }, nonOfficial: { calls: 491, cost: 13.8174 }, models: [] },
+    { date: '2026-10-08', cost: 49.1083, costPeak: 42.2487, costOffPeak: 6.8596, calls: 1863, tokens: { miss: 5662159, hit: 803564160, out: 1562629 }, official: { calls: 1600, cost: 40.0 }, nonOfficial: { calls: 263, cost: 9.1083 }, models: [] },
   ],
   models: [
-    { model: 'deepseek-flash', calls: 6644, cost: 171.1539, tokens: { miss: 23396099, hit: 2604786560, out: 6444660 }, priced: true },
-    { model: 'some-unpriced-model', calls: 3, cost: 0, tokens: { miss: 100, hit: 0, out: 10 }, priced: false },
+    { model: 'deepseek-flash', provider: 'deepseek-official', official: true, calls: 6644, cost: 171.1539, tokens: { miss: 23396099, hit: 2604786560, out: 6444660 }, priced: true },
+    { model: 'some-unpriced-model', provider: 'news', official: false, calls: 3, cost: 0, tokens: { miss: 100, hit: 0, out: 10 }, priced: false },
   ],
 }
 
@@ -135,6 +149,13 @@ console.log('--- 情形 1：中文 + 已展开 + 有数据 ---')
   ok(html.includes('10-09'), '缺少逐日行')
   ok(html.includes('deepseek-flash'), '缺少模型行')
   ok(html.includes('未定价'), '未定价模型没有标注')
+  ok(html.includes('官方 API'), '缺少官方 API 拆分')
+  ok(html.includes('非官方'), '缺少非官方拆分')
+  ok(html.includes('¥8.50'), '没有显示官方花费')
+  ok(html.includes('¥3.16'), '没有显示非官方花费')
+  ok(html.includes('deepseek-official'), '模型行没有标注官方 provider')
+  ok(html.includes('news'), '模型行没有标注非官方 provider')
+  ok(html.includes('估算'), '缺少非官方估算说明')
   ok(html.includes('缓存命中率'), '缺少缓存命中率')
   ok(html.includes('99.1%'), '缓存命中率数值不对')
   ok(html.includes('09:00-12:00'), '缺少时段规则说明')
@@ -181,6 +202,19 @@ console.log('\n--- 情形 6：portal 出口（DSH 0.2.2 标题栏 overflow:clip�
   console.log(html.slice(0, 240).replace(/\s+/g, ' '))
 }
 
-if (failures === 0) console.log('\nOK：浏览器半边在 6 种情形下都正常渲染')
+console.log('\n--- 情形 7：旧版无拆分快照的兼容 ---')
+{
+  const legacy = {
+    ...SAMPLE,
+    today: { ...SAMPLE.today, official: undefined, nonOfficial: undefined },
+    days: SAMPLE.days.map((day) => ({ ...day, official: undefined, nonOfficial: undefined })),
+    models: SAMPLE.models.map((model) => ({ ...model, provider: undefined, official: undefined })),
+  }
+  const html = render({ lang: 'zh-CN', values: ['zh', legacy, null, true, false] })
+  ok(html.includes('¥11.66'), '旧版快照缺少今日金额')
+  ok(!html.includes('官方 API'), '旧版快照不应显示来源拆分')
+}
+
+if (failures === 0) console.log('\nOK：浏览器半边在 7 种情形下都正常渲染')
 else console.error(`\n${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

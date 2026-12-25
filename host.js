@@ -129,6 +129,11 @@ const DEFAULTS = {
    * 用于中转改名、自定义模型名；值必须能在 `prices` 里找到（或本身就是内置别名）。
    */
   modelAliases: null,
+  /**
+   * 官方 DeepSeek API 的 provider id 列表（来自 DSH 自带的官方适配器）。
+   * 其它 provider（中转、第三方 OpenAI 兼容渠道、未知）一律归入「非官方」。
+   */
+  officialProviders: ['deepseek-official', 'deepseek-account'],
 }
 
 // ---------------------------------------------------------------------------
@@ -173,10 +178,21 @@ function pickObject(line, marker) {
   if (at === -1) return null
   const start = at + marker.length - 1
   let depth = 0
+  let inString = false
+  let escaped = false
   for (let i = start; i < line.length; i++) {
     const ch = line[i]
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth += 1
+    } else if (ch === '}') {
       depth -= 1
       if (depth === 0) {
         try {
@@ -256,15 +272,31 @@ function tierOf(ms, cfg) {
 
 /** 单文件账本：该文件贡献的按日聚合 + 续读游标。 */
 function newFileState() {
-  return { offset: 0, days: new Map(), model: null, carry: '', skips: 0, resets: 0, foldedEvents: 0, frames: 0 }
+  return { offset: 0, days: new Map(), model: null, provider: null, carry: '', skips: 0, resets: 0, foldedEvents: 0, frames: 0 }
 }
 
-function newDay() {
+/** 一个计费桶（官方 / 非官方）的汇总。 */
+function newBucket() {
   return { calls: 0, miss: 0, hit: 0, out: 0, write: 0, cost: 0, costPeak: 0, costOffPeak: 0, models: new Map() }
 }
 
-function newModelAgg() {
-  return { calls: 0, miss: 0, hit: 0, out: 0, write: 0, cost: 0, priced: true }
+function newDay() {
+  return {
+    calls: 0,
+    miss: 0,
+    hit: 0,
+    out: 0,
+    write: 0,
+    cost: 0,
+    costPeak: 0,
+    costOffPeak: 0,
+    official: newBucket(),
+    nonOfficial: newBucket(),
+  }
+}
+
+function newModelAgg(model, provider, official, priced) {
+  return { model, provider, official, calls: 0, miss: 0, hit: 0, out: 0, write: 0, cost: 0, priced }
 }
 
 /**
@@ -285,7 +317,10 @@ function foldText(state, text, cfg) {
     if (line.includes('request/header')) {
       if (!isEvent(line, 'request/header')) continue
       const conf = pickObject(line, '"config":{')
-      if (conf !== null && typeof conf.model === 'string') state.model = conf.model
+      if (conf !== null) {
+        if (typeof conf.model === 'string' && conf.model.trim().length > 0) state.model = conf.model
+        if (typeof conf.provider === 'string' && conf.provider.trim().length > 0) state.provider = conf.provider
+      }
       continue
     }
     if (!line.includes('assistant/message')) continue
@@ -295,8 +330,20 @@ function foldText(state, text, cfg) {
     const time = pickTime(line) ?? Date.now()
     if (time < cfg.retainFrom) continue
 
+    // 这一次调用实际由哪个 provider 产生：`message.source` 是逐条的准确来源；
+    // 没有 source 的旧日志回退到最近一次 `request/header.config`。
+    const source = line.includes('"source":{') ? pickObject(line, '"source":{') : null
+    const provider = (source !== null && typeof source.provider === 'string' && source.provider.trim().length > 0)
+      ? source.provider
+      : (state.provider ?? 'unknown')
+    const model = (source !== null && typeof source.model === 'string' && source.model.trim().length > 0)
+      ? source.model
+      : (state.model ?? 'unknown')
+
+    const official = cfg.officialProviderSet.has(String(provider).trim().toLowerCase())
+    const bucketName = official ? 'official' : 'nonOfficial'
+
     const date = dayKey(time)
-    const model = state.model ?? 'unknown'
     const tier = tierOf(time, cfg)
     const price = priceOf(model, cfg.prices, cfg.modelAliases)
     const factor = tier === 'peak' ? 1 : cfg.offPeakDiscount
@@ -307,6 +354,8 @@ function foldText(state, text, cfg) {
     const cost = price === null
       ? 0
       : ((miss * price.cacheMiss + hit * price.cacheHit + out * price.output) / 1e6) * factor
+    const costPeak = tier === 'peak' ? cost : 0
+    const costOffPeak = tier === 'peak' ? 0 : cost
 
     let day = state.days.get(date)
     if (day === undefined) {
@@ -319,14 +368,24 @@ function foldText(state, text, cfg) {
     day.out += out
     day.write += write
     day.cost += cost
-    if (tier === 'peak') day.costPeak += cost
-    else day.costOffPeak += cost
+    day.costPeak += costPeak
+    day.costOffPeak += costOffPeak
 
-    let agg = day.models.get(model)
+    const bucket = day[bucketName]
+    bucket.calls += 1
+    bucket.miss += miss
+    bucket.hit += hit
+    bucket.out += out
+    bucket.write += write
+    bucket.cost += cost
+    bucket.costPeak += costPeak
+    bucket.costOffPeak += costOffPeak
+
+    const key = `${provider}\u0000${model}`
+    let agg = bucket.models.get(key)
     if (agg === undefined) {
-      agg = newModelAgg()
-      agg.priced = price !== null
-      day.models.set(model, agg)
+      agg = newModelAgg(model, provider, official, price !== null)
+      bucket.models.set(key, agg)
     }
     agg.calls += 1
     agg.miss += miss
@@ -430,6 +489,44 @@ async function readRange(file, offset) {
 // 汇总
 // ---------------------------------------------------------------------------
 
+/** 把一份聚合里的计数加到另一份上（不含 models）。 */
+function addCounters(target, source) {
+  target.calls += source.calls
+  target.miss += source.miss
+  target.hit += source.hit
+  target.out += source.out
+  target.write += source.write
+  target.cost += source.cost
+  target.costPeak += source.costPeak
+  target.costOffPeak += source.costOffPeak
+}
+
+function addModelAgg(targetMap, source) {
+  const key = `${source.provider}\u0000${source.model}`
+  let target = targetMap.get(key)
+  if (target === undefined) {
+    target = newModelAgg(source.model, source.provider, source.official, source.priced)
+    targetMap.set(key, target)
+  }
+  target.calls += source.calls
+  target.miss += source.miss
+  target.hit += source.hit
+  target.out += source.out
+  target.write += source.write
+  target.cost += source.cost
+}
+
+function addBucket(target, source) {
+  addCounters(target, source)
+  for (const agg of source.models.values()) addModelAgg(target.models, agg)
+}
+
+function addDay(target, source) {
+  addCounters(target, source)
+  addBucket(target.official, source.official)
+  addBucket(target.nonOfficial, source.nonOfficial)
+}
+
 /** 把各文件账本合并成一张按日表。 */
 function mergeDays(files) {
   const merged = new Map()
@@ -440,28 +537,7 @@ function mergeDays(files) {
         target = newDay()
         merged.set(date, target)
       }
-      target.calls += day.calls
-      target.miss += day.miss
-      target.hit += day.hit
-      target.out += day.out
-      target.write += day.write
-      target.cost += day.cost
-      target.costPeak += day.costPeak
-      target.costOffPeak += day.costOffPeak
-      for (const [model, agg] of day.models) {
-        let m = target.models.get(model)
-        if (m === undefined) {
-          m = newModelAgg()
-          m.priced = agg.priced
-          target.models.set(model, m)
-        }
-        m.calls += agg.calls
-        m.miss += agg.miss
-        m.hit += agg.hit
-        m.out += agg.out
-        m.write += agg.write
-        m.cost += agg.cost
-      }
+      addDay(target, day)
     }
   }
   return merged
@@ -472,6 +548,28 @@ const round = (value, digits = 6) => {
   return Math.round(value * factor) / factor
 }
 
+function bucketView(bucket) {
+  return {
+    calls: bucket.calls,
+    tokens: { miss: bucket.miss, hit: bucket.hit, out: bucket.out, write: bucket.write },
+    cost: round(bucket.cost, 4),
+    costPeak: round(bucket.costPeak, 4),
+    costOffPeak: round(bucket.costOffPeak, 4),
+  }
+}
+
+function modelView(agg) {
+  return {
+    model: agg.model,
+    provider: agg.provider,
+    official: agg.official,
+    calls: agg.calls,
+    cost: round(agg.cost, 4),
+    tokens: { miss: agg.miss, hit: agg.hit, out: agg.out, write: agg.write },
+    priced: agg.priced,
+  }
+}
+
 function dayView(date, day) {
   return {
     date,
@@ -480,14 +578,10 @@ function dayView(date, day) {
     cost: round(day.cost, 4),
     costPeak: round(day.costPeak, 4),
     costOffPeak: round(day.costOffPeak, 4),
-    models: [...day.models.entries()]
-      .map(([model, agg]) => ({
-        model,
-        calls: agg.calls,
-        cost: round(agg.cost, 4),
-        tokens: { miss: agg.miss, hit: agg.hit, out: agg.out, write: agg.write },
-        priced: agg.priced,
-      }))
+    official: bucketView(day.official),
+    nonOfficial: bucketView(day.nonOfficial),
+    models: [...day.official.models.values(), ...day.nonOfficial.models.values()]
+      .map(modelView)
       .sort((a, b) => b.cost - a.cost || b.calls - a.calls),
   }
 }
@@ -500,29 +594,24 @@ function buildSummary(state, cfg, options) {
   const wanted = Number.isFinite(options.days) && options.days > 0 ? Math.min(options.days, 400) : cfg.defaultDays
 
   const sumWindow = (n) => {
-    let cost = 0
-    let costPeak = 0
-    let costOffPeak = 0
-    let calls = 0
-    let miss = 0
-    let hit = 0
-    let out = 0
+    const official = newBucket()
+    const nonOfficial = newBucket()
     for (const date of dates.slice(0, n)) {
       const day = merged.get(date)
-      cost += day.cost
-      costPeak += day.costPeak
-      costOffPeak += day.costOffPeak
-      calls += day.calls
-      miss += day.miss
-      hit += day.hit
-      out += day.out
+      addCounters(official, day.official)
+      addCounters(nonOfficial, day.nonOfficial)
     }
+    const miss = official.miss + nonOfficial.miss
+    const hit = official.hit + nonOfficial.hit
+    const out = official.out + nonOfficial.out
     return {
-      cost: round(cost, 4),
-      costPeak: round(costPeak, 4),
-      costOffPeak: round(costOffPeak, 4),
-      calls,
+      cost: round(official.cost + nonOfficial.cost, 4),
+      costPeak: round(official.costPeak + nonOfficial.costPeak, 4),
+      costOffPeak: round(official.costOffPeak + nonOfficial.costOffPeak, 4),
+      calls: official.calls + nonOfficial.calls,
       tokens: { miss, hit, out, hitRate: miss + hit > 0 ? round(hit / (miss + hit), 4) : 0 },
+      official: bucketView(official),
+      nonOfficial: bucketView(nonOfficial),
     }
   }
 
@@ -530,30 +619,21 @@ function buildSummary(state, cfg, options) {
   const today = merged.has(todayKey) ? dayView(todayKey, merged.get(todayKey)) : emptyDay
   const models = new Map()
   for (const date of dates) {
-    for (const [model, agg] of merged.get(date).models) {
-      let m = models.get(model)
-      if (m === undefined) {
-        m = newModelAgg()
-        m.priced = agg.priced
-        models.set(model, m)
-      }
-      m.calls += agg.calls
-      m.miss += agg.miss
-      m.hit += agg.hit
-      m.out += agg.out
-      m.write += agg.write
-      m.cost += agg.cost
+    const day = merged.get(date)
+    for (const bucket of [day.official, day.nonOfficial]) {
+      for (const agg of bucket.models.values()) addModelAgg(models, agg)
     }
   }
 
   return {
     ok: true,
     plugin: 'dsh-daily-cost',
-    version: 1,
+    version: 2,
     generatedAt: Date.now(),
     timeZone: 'Asia/Shanghai (UTC+8)',
     currency: cfg.currency,
     priceUnit: 'per 1M tokens (peak listed; off-peak = peak x ' + cfg.offPeakDiscount + ')',
+    officialProviders: cfg.officialProviders,
     prices: cfg.prices,
     peakRule: {
       windows: cfg.peakWindows.map(([from, to]) => `${pad2(Math.floor(from / 60))}:${pad2(from % 60)}-${pad2(Math.floor(to / 60))}:${pad2(to % 60)}`),
@@ -567,15 +647,7 @@ function buildSummary(state, cfg, options) {
     last30: sumWindow(30),
     all: sumWindow(dates.length),
     days: dates.slice(0, wanted).map((date) => dayView(date, merged.get(date))),
-    models: [...models.entries()]
-      .map(([model, agg]) => ({
-        model,
-        calls: agg.calls,
-        cost: round(agg.cost, 4),
-        tokens: { miss: agg.miss, hit: agg.hit, out: agg.out, write: agg.write },
-        priced: agg.priced,
-      }))
-      .sort((a, b) => b.cost - a.cost),
+    models: [...models.values()].map(modelView).sort((a, b) => b.cost - a.cost || b.calls - a.calls),
     scan: {
       roots: cfg.roots,
       files: state.files.size,
@@ -630,6 +702,9 @@ function normalizeConfig(raw, log) {
   }
 
   const holidays = Array.isArray(input.holidays) ? input.holidays.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) : []
+  const officialProviders = Array.isArray(input.officialProviders)
+    ? input.officialProviders.filter((p) => typeof p === 'string' && p.trim().length > 0).map((p) => p.trim())
+    : DEFAULTS.officialProviders
   const extraRoots = Array.isArray(input.extraSessionRoots) ? input.extraSessionRoots.filter((p) => typeof p === 'string' && p.trim().length > 0) : []
   const home = resolveHome()
   const roots = [path.join(home, 'sessions'), ...extraRoots.map((p) => path.resolve(p))]
@@ -645,6 +720,8 @@ function normalizeConfig(raw, log) {
     currency,
     prices,
     modelAliases,
+    officialProviders,
+    officialProviderSet: new Set(officialProviders.map((p) => p.toLowerCase())),
     offPeakDiscount: Number.isFinite(Number(input.offPeakDiscount)) ? Number(input.offPeakDiscount) : DEFAULTS.offPeakDiscount,
     peakWindows: windows,
     holidaySet: new Set(holidays),
@@ -711,6 +788,7 @@ export function apply(ctx, rawConfig) {
           fileState.offset = 0
           fileState.days = new Map()
           fileState.model = null
+          fileState.provider = null
           fileState.carry = ''
           fileState.foldedEvents = 0
           fileState.frames = 0
