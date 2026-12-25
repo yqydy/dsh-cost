@@ -83,9 +83,11 @@ window.__ModuleLoader__.load({
         unpriced: '未定价',
         official: '官方 API',
         nonOfficial: '非官方',
+        officialShort: '官方',
+        nonOfficialShort: '非官方',
         estimateNote: '非官方调用按 DeepSeek 官方价目估算，实际扣费以各渠道为准。',
-        barLegendBoth: '上条：官方 / 非官方 · 下条：高峰 / 空闲',
-        barLegendNoSource: '高峰 / 空闲',
+        barLegendBoth: '深色 = 高峰 · 浅色 = 空闲 · 点击某天展开明细',
+        barLegendNoSource: '深色 = 高峰 · 浅色 = 空闲 · 点击某天展开明细',
         priceNote: '价格：DeepSeek 官网（元/百万 tokens，高峰价）',
         peakNote: '高峰：北京时间周一至周五 09:00-12:00、14:00-18:00（法定节假日除外），其余为空闲且按半价。',
         windowNote: '统计口径：本机全部会话日志（含子代理），按北京时间分日。',
@@ -113,9 +115,11 @@ window.__ModuleLoader__.load({
         unpriced: 'unpriced',
         official: 'Official API',
         nonOfficial: 'Non-official',
+        officialShort: 'Official',
+        nonOfficialShort: 'Non-official',
         estimateNote: 'Non-official calls are estimated at DeepSeek list prices; actual charges depend on the provider.',
-        barLegendBoth: 'Top: Official / Non-official · Bottom: Peak / Off-peak',
-        barLegendNoSource: 'Peak / Off-peak',
+        barLegendBoth: 'Solid = Peak · Faded = Off-peak · Click a day for details',
+        barLegendNoSource: 'Solid = Peak · Faded = Off-peak · Click a day for details',
         priceNote: 'Prices: DeepSeek official list (per 1M tokens, peak rate)',
         peakNote: 'Peak: Mon-Fri 09:00-12:00 & 14:00-18:00 Beijing time (excl. statutory holidays); all other times are off-peak at half price.',
         windowNote: 'Scope: every local session log (subagents included), grouped by Beijing date.',
@@ -235,14 +239,36 @@ window.__ModuleLoader__.load({
         fontSize: '11px',
       },
       barLegend: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px', lineHeight: '14px', marginBottom: '3px' },
-      dayRow: { display: 'grid', gridTemplateColumns: '74px 1fr 62px', alignItems: 'center', gap: '8px', marginBottom: '4px' },
+      dayDetails: { marginBottom: '4px' },
+      daySummary: {
+        display: 'grid',
+        gridTemplateColumns: '36px 1fr 58px',
+        alignItems: 'center',
+        gap: '6px',
+        cursor: 'pointer',
+        listStyle: 'none',
+      },
       dayLabel: { fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary, #6b6b6b)' },
-      barStack: { display: 'flex', flexDirection: 'column', gap: '2px' },
-      barTrack: { height: '5px', borderRadius: '999px', background: 'var(--dsw-alias-fill-l2, rgba(0,0,0,.06))', overflow: 'hidden' },
-      barPeak: { height: '100%', background: 'var(--dsw-alias-state-business-primary, #2f6fed)', borderRadius: '999px 0 0 999px' },
+      dayBars: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+      sourceBarRow: { display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 },
+      sourceBarLabel: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', fontSize: '10px', flex: 'none', whiteSpace: 'nowrap' },
+      sourceBarAmount: { color: 'var(--dsw-alias-label-secondary, #6b6b6b)', fontSize: '10px', fontVariantNumeric: 'tabular-nums', flex: 'none', minWidth: '40px', textAlign: 'right' },
+      barTrack: { flex: '1 1 auto', minWidth: 0, height: '5px', borderRadius: '999px', background: 'var(--dsw-alias-fill-l2, rgba(0,0,0,.06))', overflow: 'hidden' },
+      barPeak: { height: '100%', background: 'var(--dsw-alias-state-business-primary, #2f6fed)' },
       barOff: { height: '100%', background: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #2f6fed) 45%, transparent)' },
       barNonOfficial: { height: '100%', background: 'var(--dsw-alias-state-warning-primary, #d97706)' },
+      barOffNonOfficial: { height: '100%', background: 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 45%, transparent)' },
       dayCost: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+      dayDetail: {
+        margin: '4px 0 2px',
+        padding: '4px 6px',
+        border: '0.5px solid var(--dsw-alias-border-l1, rgba(0,0,0,.12))',
+        borderRadius: 'var(--dsw-radius-sm, 6px)',
+        background: 'var(--dsw-alias-fill-l1, rgba(0,0,0,.03))',
+        fontSize: '10px',
+      },
+      dayDetailRow: { display: 'flex', justifyContent: 'space-between', gap: '8px', fontVariantNumeric: 'tabular-nums' },
+      dayDetailKey: { color: 'var(--dsw-alias-label-tertiary, #8b8b8b)', flex: 'none' },
       sourceRow: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', margin: '2px 0 6px' },
       sourceCard: {
         border: '0.5px solid var(--dsw-alias-border-l1, rgba(0,0,0,.12))',
@@ -529,53 +555,93 @@ window.__ModuleLoader__.load({
           }
           for (const day of days) {
             const cost = Number(day.cost ?? 0)
-            const width = scale > 0 ? Math.max(2, (cost / scale) * 100) : 0
-            const peakShare = cost > 0 ? Math.min(100, Math.max(0, (Number(day.costPeak ?? 0) / cost) * 100)) : 0
             const dayHasSplit = day.official !== undefined || day.nonOfficial !== undefined
-            const officialShare = cost > 0
-              ? Math.min(100, Math.max(0, (Number(day.official?.cost ?? 0) / cost) * 100))
-              : 0
+            const officialCost = Number(day.official?.cost ?? 0)
+            const nonOfficialCost = Number(day.nonOfficial?.cost ?? 0)
+            const officialPeak = Number(day.official?.costPeak ?? 0)
+            const officialOffPeak = Number(day.official?.costOffPeak ?? 0)
+            const nonOfficialPeak = Number(day.nonOfficial?.costPeak ?? 0)
+            const nonOfficialOffPeak = Number(day.nonOfficial?.costOffPeak ?? 0)
             const dayTitle = dayHasSplit
-              ? `${t.official} ${money(day.official?.cost ?? 0, currency)} / ${t.nonOfficial} ${money(day.nonOfficial?.cost ?? 0, currency)} · ${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
+              ? `${t.official} ${money(officialCost, currency)} / ${t.nonOfficial} ${money(nonOfficialCost, currency)} · ${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
               : `${t.peakShort} ${money(day.costPeak, currency)} / ${t.offPeakShort} ${money(day.costOffPeak, currency)}`
-            const bar = (first, second) => h(
-              'span',
-              { style: S.barTrack },
-              h(
-                'span',
-                {
-                  style: {
-                    display: 'flex',
-                    width: `${width}%`,
-                    height: '100%',
-                    borderRadius: '999px',
-                    overflow: 'hidden',
-                  },
-                },
-                first,
-                second,
-              ),
-            )
-            panel.push(
-              h(
-                'div',
-                { key: `d-${day.date}`, style: S.dayRow, title: dayTitle },
-                h('span', { style: S.dayLabel }, day.date.slice(5)),
+            const sources = dayHasSplit
+              ? [
+                  { key: 'official', label: t.officialShort, cost: officialCost, costPeak: officialPeak, peakStyle: S.barPeak, offStyle: S.barOff },
+                  { key: 'nonOfficial', label: t.nonOfficialShort, cost: nonOfficialCost, costPeak: nonOfficialPeak, peakStyle: S.barNonOfficial, offStyle: S.barOffNonOfficial },
+                ]
+              : [
+                  { key: 'all', label: `${t.peakShort} / ${t.offPeakShort}`, cost, costPeak: Number(day.costPeak ?? 0), peakStyle: S.barPeak, offStyle: S.barOff },
+                ]
+            const sourceBars = []
+            for (const source of sources) {
+              const sourceCost = Number(source.cost ?? 0)
+              const sourceWidth = scale > 0 && sourceCost > 0
+                ? Math.max(2, Math.min(100, (sourceCost / scale) * 100))
+                : 0
+              const peakShare = sourceCost > 0
+                ? Math.min(100, Math.max(0, (Number(source.costPeak ?? 0) / sourceCost) * 100))
+                : 0
+              sourceBars.push(
                 h(
                   'span',
-                  { style: S.barStack },
-                  dayHasSplit
-                    ? bar(
-                        h('span', { style: { ...S.barPeak, width: `${officialShare}%` } }),
-                        h('span', { style: { ...S.barNonOfficial, width: `${100 - officialShare}%` } }),
-                      )
-                    : null,
-                  bar(
-                    h('span', { style: { ...S.barPeak, width: `${peakShare}%` } }),
-                    h('span', { style: { ...S.barOff, width: `${100 - peakShare}%` } }),
+                  { key: source.key, 'data-source': source.key, style: S.sourceBarRow },
+                  h('span', { style: S.sourceBarLabel }, source.label),
+                  h(
+                    'span',
+                    { style: S.barTrack },
+                    h(
+                      'span',
+                      {
+                        style: {
+                          display: 'flex',
+                          width: `${sourceWidth}%`,
+                          height: '100%',
+                          borderRadius: '999px',
+                          overflow: 'hidden',
+                        },
+                      },
+                      h('span', { style: { ...source.peakStyle, width: `${peakShare}%` } }),
+                      h('span', { style: { ...source.offStyle, width: `${100 - peakShare}%` } }),
+                    ),
                   ),
+                  h('span', { style: S.sourceBarAmount }, money(sourceCost, currency)),
                 ),
-                h('span', { style: S.dayCost }, money(cost, currency)),
+              )
+            }
+            const detailRows = dayHasSplit
+              ? [
+                  { key: 'official', label: t.official, calls: day.official?.calls ?? 0, peak: officialPeak, offPeak: officialOffPeak },
+                  { key: 'nonOfficial', label: t.nonOfficial, calls: day.nonOfficial?.calls ?? 0, peak: nonOfficialPeak, offPeak: nonOfficialOffPeak },
+                ]
+              : [
+                  { key: 'all', label: `${t.peakShort} / ${t.offPeakShort}`, calls: day.calls ?? 0, peak: Number(day.costPeak ?? 0), offPeak: Number(day.costOffPeak ?? 0) },
+                ]
+            panel.push(
+              h(
+                'details',
+                { key: `d-${day.date}`, style: S.dayDetails, title: dayTitle },
+                h(
+                  'summary',
+                  { style: S.daySummary },
+                  h('span', { style: S.dayLabel }, day.date.slice(5)),
+                  h('span', { style: S.dayBars }, ...sourceBars),
+                  h('span', { style: S.dayCost }, money(cost, currency)),
+                ),
+                h(
+                  'div',
+                  { style: S.dayDetail },
+                  ...detailRows.map((row) => h(
+                    'div',
+                    { key: row.key, style: S.dayDetailRow },
+                    h('span', { style: S.dayDetailKey }, row.label),
+                    h(
+                      'span',
+                      null,
+                      `${t.calls} ${row.calls} · ${t.peakShort} ${money(row.peak, currency)} · ${t.offPeakShort} ${money(row.offPeak, currency)}`,
+                    ),
+                  )),
+                ),
               ),
             )
           }
